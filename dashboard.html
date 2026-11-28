@@ -58,9 +58,60 @@ input { width: 100%; padding: 4px; border: 1px solid #ddd; border-radius: 4px; f
 .nav { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; padding: 10px; display: flex; justify-content: center; gap: 20px; box-shadow: 0 -2px 8px rgba(0,0,0,0.08); }
 .nav a { color: #1e3c72; text-decoration: none; font-size: 13px; padding: 6px 16px; border-radius: 16px; }
 .nav a.active { background: #1e3c72; color: #fff; }
+
+/* ===== 登录遮罩 + 淡蓝动效背景 ===== */
+#loginMask { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 25%, #dbeafe 50%, #e0f2fe 75%, #bfdbfe 100%);
+  background-size: 300% 300%; animation: bgFlow 14s ease infinite; }
+@keyframes bgFlow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+.login-blob { position: absolute; border-radius: 50%; filter: blur(42px); opacity: 0.55; }
+.login-blob.b1 { width: 280px; height: 280px; background: #7dd3fc; top: -70px; left: -60px; animation: float1 12s ease-in-out infinite; }
+.login-blob.b2 { width: 230px; height: 230px; background: #93c5fd; bottom: -60px; right: -40px; animation: float2 15s ease-in-out infinite; }
+.login-blob.b3 { width: 150px; height: 150px; background: #ffffff; top: 38%; right: 12%; animation: float1 18s ease-in-out infinite; }
+@keyframes float1 {
+  0%,100% { transform: translate(0,0) scale(1); }
+  50% { transform: translate(30px,40px) scale(1.1); }
+}
+@keyframes float2 {
+  0%,100% { transform: translate(0,0) scale(1); }
+  50% { transform: translate(-40px,-30px) scale(1.15); }
+}
+.login-card { position: relative; z-index: 2; background: rgba(255,255,255,0.92); backdrop-filter: blur(8px); width: 320px; padding: 30px 26px; border-radius: 18px; box-shadow: 0 12px 40px rgba(30,60,114,0.18); }
+.login-card h2 { font-size: 18px; color: #1e3c72; text-align: center; margin-bottom: 4px; }
+.login-card .sub2 { font-size: 12px; color: #888; text-align: center; margin-bottom: 22px; }
+.login-field { margin-bottom: 14px; }
+.login-field input { width: 100%; padding: 11px 14px; border: 1px solid #d6e4f5; border-radius: 10px; font-size: 14px; background: #f8fbff; outline: none; }
+.login-field input:focus { border-color: #38bdf8; background: #fff; }
+.login-err { color: #e74c3c; font-size: 12px; min-height: 16px; margin-bottom: 8px; text-align: center; }
+.login-btn { width: 100%; padding: 12px; border: none; border-radius: 10px; background: linear-gradient(135deg,#0284c7,#0369a1); color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
+.login-btn:active { opacity: 0.9; }
+.login-contact { margin-top: 18px; font-size: 12px; color: #64748b; text-align: center; }
 </style>
 </head>
 <body>
+
+<div id="loginMask">
+  <div class="login-blob b1"></div>
+  <div class="login-blob b2"></div>
+  <div class="login-blob b3"></div>
+  <div class="login-card">
+    <h2>站场小管家 · 驾驶舱</h2>
+    <div class="sub2">成本管控 · 请登录后使用</div>
+    <div class="login-field">
+      <input type="text" id="loginUser" placeholder="请输入账号" autocomplete="off">
+    </div>
+    <div class="login-field">
+      <input type="password" id="loginPass" placeholder="请输入密码" onkeydown="if(event.key==='Enter')doLogin()">
+    </div>
+    <div class="login-err" id="loginErr"></div>
+    <button class="login-btn" onclick="doLogin()">登 录</button>
+    <div class="login-contact">有问题联系管理员 18315435079</div>
+  </div>
+</div>
 
 <div class="header">
   <h1>站场小管家 · 成本管控</h1>
@@ -654,7 +705,37 @@ function exportWeek() {
 }
 window.exportWeek = exportWeek;
 
-loadData();
+// ===== 登录认证（前端校验）=====
+const AUTH_USER = 'BZGD';
+const AUTH_PASS = '2026';
+const AUTH_KEY = 'station_dash_auth';
+
+function doLogin() {
+  const u = document.getElementById('loginUser').value.trim();
+  const p = document.getElementById('loginPass').value;
+  const err = document.getElementById('loginErr');
+  if (u === AUTH_USER && p === AUTH_PASS) {
+    sessionStorage.setItem(AUTH_KEY, '1');
+    err.textContent = '';
+    enterDashboard();
+  } else {
+    err.textContent = '账号或密码错误，请重新输入';
+  }
+}
+window.doLogin = doLogin;
+
+function enterDashboard() {
+  document.getElementById('loginMask').style.display = 'none';
+  if (!records.length) loadData();
+}
+
+// 初始化：已登录直接进入，否则停在登录页且不加载数据
+if (sessionStorage.getItem(AUTH_KEY) === '1') {
+  enterDashboard();
+} else {
+  document.getElementById('loginMask').style.display = 'flex';
+  setTimeout(() => document.getElementById('loginUser').focus(), 200);
+}
 </script>
 </body>
 </html>
