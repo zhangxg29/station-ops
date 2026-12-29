@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>站场小管家 · 成本管控</title>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+<script id="echartsLib" src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js" async></script>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: -apple-system, "Microsoft YaHei", sans-serif; background: #f5f6fa; color: #333; padding-bottom: 70px; }
@@ -223,7 +223,18 @@ input { width: 100%; padding: 4px; border: 1px solid #ddd; border-radius: 4px; f
 
 <div id="savedTip" style="position:fixed;top:70px;right:20px;background:#1e3c72;color:#fff;padding:8px 16px;border-radius:20px;font-size:13px;opacity:0;transition:opacity 0.3s;z-index:200">✓ 已保存</div>
 
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script id="xlsxLib" src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" async></script>
+<script>
+// 登录按钮兜底：登录模块尚未加载完时立即给出明确提示，避免头几秒点登录无反应
+window.__dashModuleReady = false;
+window.__dashLoggedIn = false;
+window.doLogin = function() {
+  var e = document.getElementById('loginErr');
+  if (e) e.textContent = '登录组件还在加载中，请稍候 1~2 秒后再点「登录」';
+  var b = document.getElementById('loginBtn');
+  if (b) { b.style.opacity = '0.75'; setTimeout(function(){ b.style.opacity = '1'; }, 600); }
+};
+</script>
 <script type="module">
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 const SUPABASE_URL = 'https://eodmvigzljdygwulushv.supabase.co';
@@ -282,6 +293,18 @@ function filterByRange() {
   });
 }
 
+function drawChart(id, opt) {
+  const el = document.getElementById(id);
+  if (!el || typeof echarts === 'undefined') return false;
+  const ch = echarts.getInstanceByDom(el) || echarts.init(el);
+  ch.setOption(opt, true);
+  return true;
+}
+(function() {
+  const s = document.getElementById('echartsLib');
+  if (s) s.addEventListener('load', function() { if (window.__dashLoggedIn) render(); });
+})();
+
 function render() {
   const data = filterByRange();
   const count = data.length;
@@ -290,7 +313,19 @@ function render() {
   document.getElementById('stat-count').textContent = count;
   document.getElementById('stat-hours').textContent = hours.toFixed(1);
   document.getElementById('stat-cost').textContent = cost.toFixed(0);
-  document.getElementById('stat-avg').textContent = count ? (cost/30).toFixed(0) : 0;
+  // 日均成本按当前时间筛选的实际天数计算：本周7天、本月当月天数、今年已过天数、全部按最早记录至今天数
+  const rangeVal = document.getElementById('range').value;
+  const nowD = new Date();
+  let avgDays = 30;
+  if (rangeVal === 'week') avgDays = 7;
+  else if (rangeVal === 'month') avgDays = new Date(nowD.getFullYear(), nowD.getMonth() + 1, 0).getDate();
+  else if (rangeVal === 'year') avgDays = Math.max(1, Math.ceil((nowD - new Date(nowD.getFullYear(), 0, 1)) / 86400000));
+  else if (rangeVal === 'all') {
+    let earliest = nowD;
+    records.forEach(r => { const t = new Date(r.created_at); if (t && !isNaN(t) && t < earliest) earliest = t; });
+    avgDays = Math.max(1, Math.ceil((nowD - earliest) / 86400000));
+  }
+  document.getElementById('stat-avg').textContent = count ? Number((cost / avgDays).toFixed(1)) : 0;
 
   // 库存预警
   const warns = [];
@@ -307,7 +342,7 @@ function render() {
   const months = [], cm = {};
   for (let i=5;i>=0;i--) { const d=new Date(); d.setMonth(d.getMonth()-i); const k=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; months.push(k); cm[k]=0; }
   records.forEach(r => { const t=new Date(r.created_at); const k=`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}`; if (cm[k]!==undefined) cm[k]+=r.total_amount||0; });
-  echarts.init(document.getElementById('chart-trend')).setOption({ tooltip:{trigger:'axis'}, xAxis:{type:'category',data:months}, yAxis:{type:'value'}, series:[{data:months.map(m=>cm[m]),type:'line',smooth:true,areaStyle:{},color:'#2a5298'}] });
+  drawChart('chart-trend', { tooltip:{trigger:'axis'}, xAxis:{type:'category',data:months}, yAxis:{type:'value'}, series:[{data:months.map(m=>cm[m]),type:'line',smooth:true,areaStyle:{},color:'#2a5298'}] });
 
   // 本月 vs 上月
   const now = new Date();
@@ -321,25 +356,25 @@ function render() {
     if (k===thisK) { thisC+=r.total_amount||0; thisH+=r.duration||0; }
     if (k===lastK) { lastC+=r.total_amount||0; lastH+=r.duration||0; }
   });
-  echarts.init(document.getElementById('chart-compare')).setOption({
+  drawChart('chart-compare', {
     tooltip:{trigger:'axis'}, legend:{data:['成本(元)','工时(h)']},
     xAxis:{type:'category',data:[lastK,thisK]}, yAxis:[{type:'value'},{type:'value'}],
     series:[
       {name:'成本(元)',type:'bar',data:[lastC.toFixed(0),thisC.toFixed(0)],color:'#e67e22'},
-      {name:'工时(h)',type:'line',yAxisIndex:1,data:[thisH.toFixed(1),thisH.toFixed(1)],color:'#2a5298'}
+      {name:'工时(h)',type:'line',yAxisIndex:1,data:[lastH.toFixed(1),thisH.toFixed(1)],color:'#2a5298'}
     ]
   });
 
   const wm = {}; data.forEach(r => { wm[r.worker]=(wm[r.worker]||0)+(r.duration||0); });
   const wk = Object.keys(wm).sort((a,b)=>wm[b]-wm[a]);
-  echarts.init(document.getElementById('chart-worker')).setOption({ tooltip:{}, grid:{left:80,right:20}, xAxis:{type:'value'}, yAxis:{type:'category',data:wk}, series:[{data:wk.map(k=>wm[k]),type:'bar',color:'#2a5298'}] });
+  drawChart('chart-worker', { tooltip:{}, grid:{left:80,right:20}, xAxis:{type:'value'}, yAxis:{type:'category',data:wk}, series:[{data:wk.map(k=>wm[k]),type:'bar',color:'#2a5298'}] });
 
   const cMap = {}; data.forEach(r => (r.items||[]).forEach(it => { cMap[it.name]=(cMap[it.name]||0)+(it.amount||0); }));
   const ck = Object.keys(cMap).sort((a,b)=>cMap[b]-cMap[a]).slice(0,10);
-  echarts.init(document.getElementById('chart-consumable')).setOption({ tooltip:{trigger:'axis'}, grid:{left:100,right:20}, xAxis:{type:'value'}, yAxis:{type:'category',data:ck.slice().reverse()}, series:[{data:ck.slice().reverse().map(k=>cMap[k].toFixed(0)),type:'bar',color:'#e67e22'}] });
+  drawChart('chart-consumable', { tooltip:{trigger:'axis'}, grid:{left:100,right:20}, xAxis:{type:'value'}, yAxis:{type:'category',data:ck.slice().reverse()}, series:[{data:ck.slice().reverse().map(k=>cMap[k].toFixed(0)),type:'bar',color:'#e67e22'}] });
 
   const cat = {}; data.forEach(r => { cat[r.category]=(cat[r.category]||0)+1; });
-  echarts.init(document.getElementById('chart-category')).setOption({ tooltip:{trigger:'item'}, series:[{type:'pie',radius:'60%',data:Object.keys(cat).map(k=>({name:k,value:cat[k]}))}] });
+  drawChart('chart-category', { tooltip:{trigger:'item'}, series:[{type:'pie',radius:'60%',data:Object.keys(cat).map(k=>({name:k,value:cat[k]}))}] });
 
   // 记录列表
   document.getElementById('recordList').innerHTML = data.slice(0,50).map(r => `
@@ -500,58 +535,106 @@ function filterByPeriod(p) {
   });
 }
 
-// 下载原图后缩成小图 dataURL，避免 PDF 里反复加载大图
+// 下载原图并转成 base64 缩略图内嵌到报表，杜绝打印时裂图
 function loadThumb(url, maxW = 260, quality = 0.7) {
-  return new Promise(resolve => {
+  const drawToData = (im) => {
+    let w = im.width || im.naturalWidth, h = im.height || im.naturalHeight;
+    if (!w || !h) return '';
+    if (w > maxW) { const k = maxW / w; w = maxW; h = Math.max(1, Math.round(h * k)); }
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(im, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', quality);
+  };
+  const viaImg = (src) => new Promise(resolve => {
     let done = false;
     const finish = v => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
     const timer = setTimeout(() => finish(''), 8000);
     const im = new Image();
     im.crossOrigin = 'anonymous';
-    im.onload = () => {
-      try {
-        let w = im.width, h = im.height;
-        if (w > maxW) { const k = maxW / w; w = maxW; h = Math.round(h * k); }
-        const c = document.createElement('canvas');
-        c.width = w; c.height = h;
-        c.getContext('2d').drawImage(im, 0, 0, w, h);
-        finish(c.toDataURL('image/jpeg', quality));
-      } catch (e) { finish(''); }
-    };
+    im.onload = () => { try { finish(drawToData(im)); } catch (e) { finish(''); } };
     im.onerror = () => finish('');
-    im.src = url;
+    im.src = src;
   });
+  // 优先 fetch 成 Blob 再画（同源策略下最稳，且能拿到存储 404/403 的真实失败结果）
+  return (async () => {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 12000);
+      const resp = await fetch(url, { signal: ctrl.signal, mode: 'cors' });
+      clearTimeout(t);
+      if (!resp.ok) return '';
+      const blob = await resp.blob();
+      const burl = URL.createObjectURL(blob);
+      try {
+        return await new Promise(resolve => {
+          const im = new Image();
+          im.onload = () => { try { resolve(drawToData(im)); } catch (e) { resolve(''); } };
+          im.onerror = () => resolve('');
+          im.src = burl;
+        });
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(burl), 1000);
+      }
+    } catch (e) {
+      return await viaImg(url);
+    }
+  })();
 }
 
-async function buildPdfReport(data, label) {
+async function buildPdfReport(data, label, w) {
   const allUrls = [...new Set(data.flatMap(r => getPhotoList(r)))];
   const urlThumbs = {};
-  await Promise.all(allUrls.map(async u => {
-    const su = await getSignedPhoto(u);
-    urlThumbs[u] = (su ? await loadThumb(su) : '') || su || '';
-  }));
+  let doneN = 0;
+  const setProg = (t) => {
+    try {
+      if (w && !w.closed) {
+        const el = w.document.getElementById('progText');
+        if (el) el.textContent = t;
+      }
+    } catch (e) {}
+  };
+  // 4 路并发拉取转码，防止一次性请求过多大图导致弱网超时
+  const queue = allUrls.slice();
+  async function worker() {
+    while (queue.length) {
+      const u = queue.shift();
+      const su = await getSignedPhoto(u);
+      const b64 = su ? await loadThumb(su) : '';
+      urlThumbs[u] = b64 || ''; // 失败绝不回退远程 URL，避免打印瞬间加载不完
+      doneN++;
+      setProg(`正在加载现场照片 ${doneN}/${allUrls.length}（请稍候，完成后会自动弹出打印窗口）…`);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, allUrls.length || 1) }, () => worker()));
 
+  let failCount = 0;
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const cards = data.map((r, idx) => {
     const photos = getPhotoList(r);
     const pics = photos.length
-      ? `<div class="pics">${photos.map(u => urlThumbs[u]
-          ? `<img src="${urlThumbs[u]}">`
-          : `<div class="ph-fail">照片加载失败</div>`
-        ).join('')}</div>`
+      ? `<div class="pics">${photos.map(u => {
+          if (urlThumbs[u]) return `<img src="${urlThumbs[u]}">`;
+          failCount++;
+          return '<div class="ph-fail">照片原文件已删除或加载失败</div>';
+        }).join('')}</div>`
       : '<div class="meta">无照片</div>';
-    const items = (r.items||[]).map(i => `${i.name}×${i.qty}${i.unit||''}`).join('；');
+    const items = (r.items||[]).map(i => `${esc(i.name)}×${i.qty}${esc(i.unit||'')}`).join('；');
     return `<div class="card">
-      <div class="row"><b>${idx+1}. ${new Date(r.created_at).toLocaleString()}</b>　${r.worker||''}　${r.station||''}　${r.area||''}　${r.category||''}　${r.duration||''}h</div>
-      <div class="row meta">作业内容：${r.content||''}</div>
+      <div class="row"><b>${idx+1}. ${new Date(r.created_at).toLocaleString()}</b>　${esc(r.worker||'')}　${esc(r.station||'')}　${esc(r.area||'')}　${esc(r.category||'')}　${r.duration||''}h</div>
+      <div class="row meta">作业内容：${esc(r.content||'')}</div>
       <div class="row meta">耗材明细：${items||'无'}</div>
       <div class="row meta">金额：${(r.total_amount||0).toFixed(2)} 元</div>
       ${pics}
     </div>`;
   }).join('');
   const total = data.reduce((s, r) => s + (r.total_amount||0), 0);
+  const warnBar = failCount > 0
+    ? `<div style="background:#fff7e6;border:1px solid #ffd591;color:#ad4e00;padding:8px 12px;border-radius:6px;margin-bottom:12px;font-size:12px">提示：有 ${failCount} 张照片因原文件已被删除或网络原因未能嵌入，其余照片均已完整内嵌，可直接打印。</div>`
+    : '';
 
-  const html = `<html><head><meta charset="utf-8"><style>
-    body{font-family:微软雅黑;font-size:12px;padding:20px;color:#222}
+  const html = `<html><head><meta charset="utf-8"><title>站场小管家-${esc(label)}作业报表</title><style>
+    body{font-family:微软雅黑,"Microsoft YaHei",sans-serif;font-size:12px;padding:20px;color:#222}
     h1{text-align:center;font-size:18px;margin:0 0 6px}
     .sub{text-align:center;color:#666;margin-bottom:16px}
     .card{border:1px solid #999;border-radius:6px;padding:10px;margin-bottom:12px;page-break-inside:avoid}
@@ -559,32 +642,52 @@ async function buildPdfReport(data, label) {
     .meta{color:#444}
     .pics{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
     .pics img{width:130px;height:100px;object-fit:cover;border:1px solid #ccc}
-    .ph-fail{width:130px;height:100px;display:flex;align-items:center;justify-content:center;border:1px dashed #ccc;color:#999;font-size:11px}
+    .ph-fail{width:130px;height:100px;display:flex;align-items:center;justify-content:center;border:1px dashed #ccc;color:#999;font-size:11px;text-align:center}
     .sum{font-weight:bold;margin:10px 0}
     .sign{margin-top:24px}
   </style></head><body>
-    <h1>站场小管家 · ${label}作业报表（带照片）</h1>
+    <h1>站场小管家 · ${esc(label)}作业报表（带照片）</h1>
     <div class="sub">导出时间：${new Date().toLocaleString()}　共 ${data.length} 条记录</div>
+    ${warnBar}
     ${cards}
     <div class="sum">合计金额：${total.toFixed(2)} 元</div>
     <div class="sign">站长签字：______________　　日期：______________</div>
   </body></html>`;
 
-  const w = window.open('', '_blank');
+  w.document.open();
   w.document.write(html);
   w.document.close();
-  setTimeout(() => w.print(), 500);
+  // 等文档内嵌图片全部解码就绪后再唤起打印（全部已是 data:image，不再发起网络请求）
+  const imgs = Array.from(w.document.images || []);
+  await Promise.all(imgs.map(im => (im.complete && im.naturalWidth > 0)
+    ? Promise.resolve()
+    : new Promise(res => { im.onload = res; im.onerror = res; setTimeout(res, 3000); })
+  ));
+  setTimeout(() => { try { if (!w.closed) { w.focus(); w.print(); } } catch (e) {} }, 250);
 }
 
 async function confirmPeriodExport() {
   const p = currentPeriod();
   const data = filterByPeriod(p);
   if (!data.length) { alert(`${p.label}内暂无记录`); return; }
+  // 必须在点击事件同步阶段先打开窗口，否则异步加载照片后会被浏览器拦截弹窗
+  const w = window.open('', '_blank');
+  if (!w) {
+    alert('浏览器拦截了导出窗口。请点击浏览器地址栏最右侧的「弹窗已拦截」图标，选择“始终允许此网站显示弹出式窗口”后再试。');
+    return;
+  }
+  w.document.write('<html><head><meta charset="utf-8"><title>正在生成报表…</title></head><body style="font-family:微软雅黑,sans-serif;padding:40px;color:#1e3c72"><h2>正在生成 ' + p.label + ' 作业报表…</h2><p id="progText" style="font-size:15px;color:#444">正在准备照片，请稍候（请勿关闭本窗口）…</p></body></html>');
+  w.document.close();
   const btn = document.getElementById('pOkBtn');
   btn.disabled = true; btn.textContent = '生成中…';
   try {
-    await buildPdfReport(data, p.label);
+    await buildPdfReport(data, p.label, w);
     closePeriodModal();
+  } catch (e) {
+    try {
+      w.document.body.innerHTML = '<h3 style="color:#c0392b;font-family:微软雅黑">报表生成失败：' + String(e.message || e) + '</h3><p style="font-family:微软雅黑">请关闭本窗口后重试。</p>';
+    } catch (e2) {}
+    alert('导出失败：' + (e.message || e));
   } finally {
     btn.disabled = false; btn.textContent = '生成PDF';
   }
@@ -729,6 +832,7 @@ async function viewPhoto(u) {
 window.viewPhoto = viewPhoto;
 
 function exportWeek() {
+  if (typeof XLSX === 'undefined') { alert('Excel导出组件还在加载中，请稍候两秒再点'); return; }
   const data = filterByRange();
   if (!data.length) { alert('当前筛选无数据'); return; }
   const rows = [['日期','人员','站场','作业区域','类别','时长(h)','作业内容','耗材明细','金额(元)','照片']];
@@ -783,6 +887,9 @@ async function doLogin() {
   }
 }
 window.doLogin = doLogin;
+window.__dashModuleReady = true;
+window.render = render;
+window.renderLib = renderLib;
 
 async function doLogout() {
   try { await supabase.auth.signOut(); } catch (e) {}
@@ -792,6 +899,7 @@ async function doLogout() {
 window.doLogout = doLogout;
 
 function enterDashboard() {
+  window.__dashLoggedIn = true;
   document.getElementById('loginMask').style.display = 'none';
   loadData();
 }
