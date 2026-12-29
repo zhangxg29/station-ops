@@ -108,7 +108,7 @@ input { width: 100%; padding: 4px; border: 1px solid #ddd; border-radius: 4px; f
       <input type="password" id="loginPass" placeholder="请输入密码" onkeydown="if(event.key==='Enter')doLogin()">
     </div>
     <div class="login-err" id="loginErr"></div>
-    <button class="login-btn" onclick="doLogin()">登 录</button>
+    <button class="login-btn" id="loginBtn" onclick="doLogin()">登 录</button>
     <div class="login-contact">有问题联系管理员 18315435079</div>
   </div>
 </div>
@@ -140,6 +140,7 @@ input { width: 100%; padding: 4px; border: 1px solid #ddd; border-radius: 4px; f
   <button class="btn btn-primary" onclick="exportWeek()">📥 导出周报表(Excel)</button>
   <button class="btn" onclick="openPeriodModal()">🖨️ 导出PDF周报(带照片)</button>
   <button class="btn" onclick="cleanOldRecords()">🧹 清理旧记录</button>
+  <button class="btn" style="margin-left:auto" onclick="doLogout()">退出登录</button>
 </div>
 
 <div id="warnBar" style="background:#ffeaa7;color:#d35400;padding:8px 12px;font-size:13px;display:none"></div>
@@ -225,10 +226,18 @@ input { width: 100%; padding: 4px; border: 1px solid #ddd; border-radius: 4px; f
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script type="module">
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-const supabase = createClient(
-  'https://eodmvigzljdygwulushv.supabase.co',
-  'sb_publishable_PgylY9vdh6PR-xvVzgkFGg_D_omBy52'
-);
+const SUPABASE_URL = 'https://eodmvigzljdygwulushv.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_PgylY9vdh6PR-xvVzgkFGg_D_omBy52';
+// 登录页只输账号（如 BZGD），内部映射为认证邮箱；刷新保持登录，关闭浏览器后需重新登录
+const AUTH_EMAIL_DOMAIN = 'station-ops.cn';
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: {
+    storage: window.sessionStorage,
+    storageKey: 'station_dash_sb_session',
+    persistSession: true,
+    autoRefreshToken: true
+  }
+});
 let records = [];
 let consumables = [];
 
@@ -238,10 +247,12 @@ async function loadData() {
       supabase.from('records').select('*').order('created_at', { ascending: false }),
       supabase.from('consumables').select('*').order('name')
     ]);
+    if (r1.error) throw new Error('作业记录读取失败：' + r1.error.message);
+    if (r2.error) throw new Error('耗材库读取失败：' + r2.error.message);
     records = r1.data || [];
     consumables = r2.data || [];
   } catch (e) {
-    alert('数据加载失败: ' + e.message);
+    alert('数据加载失败: ' + e.message + '\n请确认已正确登录，或联系管理员。');
   }
   render();
   renderLib();
@@ -337,8 +348,19 @@ function render() {
       <div class="r-meta">${new Date(r.created_at).toLocaleString()} · ${r.area||''} · ${r.category||''} · ${r.duration||0}h</div>
       <div class="r-content">${r.content||''}</div>
       ${(r.items||[]).length ? `<div class="r-items">耗材: ${r.items.map(i=>`${i.name}×${i.qty}${i.unit||''}`).join('、')}</div>` : ''}
-      ${(r.photo_urls||[]).map(u => `<img src="${u}" onclick="viewPhoto('${u}')">`).join('') || (r.photo_url ? `<img src="${r.photo_url}" onclick="viewPhoto('${r.photo_url}')">` : '')}
+      ${getPhotoList(r).map(u => `<img data-raw="${encodeURIComponent(u)}" alt="作业照片">`).join('')}
     </div>`).join('');
+  hydratePhotos();
+}
+
+async function hydratePhotos() {
+  const imgs = document.querySelectorAll('#recordList img[data-raw]');
+  await Promise.all([...imgs].map(async im => {
+    const raw = decodeURIComponent(im.getAttribute('data-raw'));
+    const su = await getSignedPhoto(raw);
+    if (su) { im.src = su; im.onclick = () => viewPhoto(raw); }
+    else { im.style.display = 'none'; }
+  }));
 }
 
 function urlToPath(url) {
@@ -346,6 +368,28 @@ function urlToPath(url) {
   const marker = '/photos/';
   const i = url.indexOf(marker);
   return i >= 0 ? url.slice(i + marker.length) : null;
+}
+
+// 私有桶：根据记录里的原链接提取文件路径，换取 1 小时有效的临时访问链接（带缓存）
+const signedCache = {};
+async function getSignedPhoto(u) {
+  if (!u) return '';
+  if (u.startsWith('data:') || u.startsWith('blob:')) return u;
+  const path = urlToPath(u) || (u.startsWith('records/') ? u : null);
+  if (!path) return u;
+  const hit = signedCache[path];
+  if (hit && hit.exp > Date.now() + 60000) return hit.url;
+  try {
+    const { data, error } = await supabase.storage.from('photos').createSignedUrl(path, 3600);
+    if (error || !data || !data.signedUrl) return u.startsWith('http') ? u : '';
+    const su = data.signedUrl.startsWith('http')
+      ? data.signedUrl
+      : SUPABASE_URL + '/storage/v1' + data.signedUrl;
+    signedCache[path] = { url: su, exp: Date.now() + 3600 * 1000 };
+    return su;
+  } catch (e) {
+    return u.startsWith('http') ? u : '';
+  }
 }
 
 async function deletePhotosOf(record) {
@@ -396,7 +440,8 @@ async function cleanOldRecords() {
 window.cleanOldRecords = cleanOldRecords;
 
 function getPhotoList(r) {
-  return r.photo_urls || (r.photo_url ? [r.photo_url] : []);
+  if (Array.isArray(r.photo_urls) && r.photo_urls.length) return r.photo_urls;
+  return r.photo_url ? [r.photo_url] : [];
 }
 
 // ===== PDF 周期选择（月 / 季 / 年）=====
@@ -481,15 +526,18 @@ function loadThumb(url, maxW = 260, quality = 0.7) {
 async function buildPdfReport(data, label) {
   const allUrls = [...new Set(data.flatMap(r => getPhotoList(r)))];
   const urlThumbs = {};
-  await Promise.all(allUrls.map(async u => { urlThumbs[u] = await loadThumb(u); }));
+  await Promise.all(allUrls.map(async u => {
+    const su = await getSignedPhoto(u);
+    urlThumbs[u] = (su ? await loadThumb(su) : '') || su || '';
+  }));
 
   const cards = data.map((r, idx) => {
     const photos = getPhotoList(r);
     const pics = photos.length
-      ? `<div class="pics">${photos.map(u => {
-          const src = urlThumbs[u] || u;
-          return `<img src="${src}">`;
-        }).join('')}</div>`
+      ? `<div class="pics">${photos.map(u => urlThumbs[u]
+          ? `<img src="${urlThumbs[u]}">`
+          : `<div class="ph-fail">照片加载失败</div>`
+        ).join('')}</div>`
       : '<div class="meta">无照片</div>';
     const items = (r.items||[]).map(i => `${i.name}×${i.qty}${i.unit||''}`).join('；');
     return `<div class="card">
@@ -672,8 +720,10 @@ async function importFile(input) {
 }
 window.importFile = importFile;
 
-function viewPhoto(url) {
-  document.getElementById('lightboxImg').src = url;
+async function viewPhoto(u) {
+  const su = await getSignedPhoto(u);
+  if (!su) { alert('照片加载失败，请重试'); return; }
+  document.getElementById('lightboxImg').src = su;
   document.getElementById('lightbox').style.display = 'flex';
 }
 window.viewPhoto = viewPhoto;
@@ -705,37 +755,63 @@ function exportWeek() {
 }
 window.exportWeek = exportWeek;
 
-// ===== 登录认证（前端校验）=====
-const AUTH_USER = 'BZGD';
-const AUTH_PASS = '2026';
-const AUTH_KEY = 'station_dash_auth';
-
-function doLogin() {
+// ===== 登录认证（Supabase Auth 服务端认证，密码不写在前端）=====
+async function doLogin() {
   const u = document.getElementById('loginUser').value.trim();
   const p = document.getElementById('loginPass').value;
   const err = document.getElementById('loginErr');
-  if (u === AUTH_USER && p === AUTH_PASS) {
-    sessionStorage.setItem(AUTH_KEY, '1');
+  const btn = document.getElementById('loginBtn');
+  if (!u || !p) { err.textContent = '请输入账号和密码'; return; }
+  const email = u.includes('@') ? u : u.toLowerCase() + '@' + AUTH_EMAIL_DOMAIN;
+  btn.disabled = true;
+  err.textContent = '登录中…';
+  try {
+    const { error } = await supabase.auth.signInWithPassword({ email, password: p });
+    if (error) {
+      err.textContent = (error.message || '').includes('Email not confirmed')
+        ? '该账号邮箱未确认，请联系管理员检查设置'
+        : '账号或密码错误（若首次升级，请确认已在 Supabase 创建认证账号）';
+      return;
+    }
     err.textContent = '';
+    document.getElementById('loginPass').value = '';
     enterDashboard();
-  } else {
-    err.textContent = '账号或密码错误，请重新输入';
+  } catch (e) {
+    err.textContent = '登录异常：' + e.message;
+  } finally {
+    btn.disabled = false;
   }
 }
 window.doLogin = doLogin;
 
+async function doLogout() {
+  try { await supabase.auth.signOut(); } catch (e) {}
+  window.sessionStorage.removeItem('station_dash_sb_session');
+  location.reload();
+}
+window.doLogout = doLogout;
+
 function enterDashboard() {
   document.getElementById('loginMask').style.display = 'none';
-  if (!records.length) loadData();
+  loadData();
 }
 
-// 初始化：已登录直接进入，否则停在登录页且不加载数据
-if (sessionStorage.getItem(AUTH_KEY) === '1') {
-  enterDashboard();
-} else {
-  document.getElementById('loginMask').style.display = 'flex';
-  setTimeout(() => document.getElementById('loginUser').focus(), 200);
-}
+supabase.auth.onAuthStateChange((event) => {
+  if (event === 'SIGNED_OUT') {
+    document.getElementById('loginMask').style.display = 'flex';
+  }
+});
+
+// 初始化：有有效登录会话才加载数据，否则停在登录页
+(async function initAuth() {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (session && session.access_token) {
+    enterDashboard();
+  } else {
+    document.getElementById('loginMask').style.display = 'flex';
+    setTimeout(() => document.getElementById('loginUser').focus(), 200);
+  }
+})();
 </script>
 </body>
 </html>
