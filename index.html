@@ -394,7 +394,9 @@ window.onNewField = function(i, field, val) {
 };
 
 window.onQtyChange = function(i, v) {
-  consumables[i].qty = parseFloat(v) || 0;
+  let n = parseFloat(v);
+  if (!isFinite(n) || n < 0) n = 0;
+  consumables[i].qty = n;
   calcTotal();
 };
 
@@ -462,6 +464,12 @@ window.submit = async function() {
   const btn = document.getElementById('submitBtn');
   btn.disabled = true;
   try {
+    for (const c of consumables) {
+      if (!c.name) continue;
+      const q = Number(c.qty);
+      if (!isFinite(q) || q <= 0) throw new Error('耗材「' + c.name + '」的用量需大于 0（不用可点右侧删除）');
+      if (q > 999999) throw new Error('耗材「' + c.name + '」的用量数值过大，请核对');
+    }
     const total = calcTotal();
     const station = document.getElementById('station').value;
     const qtyField = station.includes('银高') ? 'qty_yin' : station.includes('北海') ? 'qty_beihai' : 'qty_lubei';
@@ -477,7 +485,7 @@ window.submit = async function() {
         active: true,
         qty_yin: 0, qty_beihai: 0, qty_lubei: 0
       };
-      base[qtyField] = parseFloat(n.stock) || 0;
+      base[qtyField] = Math.max(0, parseFloat(n.stock) || 0);
       let res = await window.supabase.from('consumables').insert({ ...base, note: '新增' }).select();
       if (res.error) res = await window.supabase.from('consumables').insert(base).select();
       const { data, error } = res;
@@ -505,7 +513,7 @@ window.submit = async function() {
       const { error: upErr } = await window.supabase.storage
         .from('photos')
         .upload(path, blob, { upsert: false, contentType: 'image/jpeg' });
-      if (upErr) continue;
+      if (upErr) throw new Error('有照片没传上去（现场网络可能较弱），本次未保存。已填的内容都在，请直接再点一次提交');
       const { data } = window.supabase.storage.from('photos').getPublicUrl(path);
       photoUrls.push(data.publicUrl);
     }
@@ -515,7 +523,7 @@ window.submit = async function() {
       station,
       area: document.getElementById('area').value,
       category: document.getElementById('category').value,
-      duration: parseFloat(document.getElementById('duration').value) || 0,
+      duration: Math.max(0, parseFloat(document.getElementById('duration').value) || 0),
       content: document.getElementById('content').value,
       items,
       total_amount: total,
@@ -550,17 +558,18 @@ window.submit = async function() {
     document.getElementById('photoRow').innerHTML = '<div class="photo-add" onclick="document.getElementById(\'photoInput\').click()">+</div>';
     document.getElementById('photoInput').value = '';
   } catch (e) {
-    showToast('❌ ' + e.message);
+    showToast('❌ ' + e.message, 4800);
   } finally {
     btn.disabled = false;
   }
 };
 
-function showToast(msg) {
+function showToast(msg, ms) {
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.style.display = 'block';
-  setTimeout(() => t.style.display = 'none', 2500);
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => t.style.display = 'none', ms || 2500);
 }
 
 await loadConsumables();
