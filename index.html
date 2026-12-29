@@ -504,7 +504,7 @@ window.submit = async function() {
       const path = `records/${Date.now()}_${Math.random().toString(36).slice(2,6)}.jpg`;
       const { error: upErr } = await window.supabase.storage
         .from('photos')
-        .upload(path, blob, { upsert: true, contentType: 'image/jpeg' });
+        .upload(path, blob, { upsert: false, contentType: 'image/jpeg' });
       if (upErr) continue;
       const { data } = window.supabase.storage.from('photos').getPublicUrl(path);
       photoUrls.push(data.publicUrl);
